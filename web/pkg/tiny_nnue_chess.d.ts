@@ -21,7 +21,7 @@ export class Engine {
     set_fen(fen: string): void;
     set_hash_mb(mb: number): void;
     side_to_move(): string;
-    start_search(max_depth: number, time_ms: number, node_limit: number): void;
+    start_search(max_depth: number, time_ms: number, node_limit: number, multi_pv: number): void;
     stop_search(): void;
     undo_move(): boolean;
 }
@@ -45,7 +45,7 @@ export interface InitOutput {
     readonly engine_set_fen: (a: number, b: number, c: number) => [number, number];
     readonly engine_set_hash_mb: (a: number, b: number) => void;
     readonly engine_side_to_move: (a: number) => [number, number];
-    readonly engine_start_search: (a: number, b: number, c: number, d: number) => void;
+    readonly engine_start_search: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly engine_stop_search: (a: number) => void;
     readonly engine_undo_move: (a: number) => number;
     readonly __wbindgen_exn_store: (a: number) => void;

@@ -157,9 +157,10 @@ export class Engine {
      * @param {number} max_depth
      * @param {number} time_ms
      * @param {number} node_limit
+     * @param {number} multi_pv
      */
-    start_search(max_depth, time_ms, node_limit) {
-        wasm.engine_start_search(this.__wbg_ptr, max_depth, time_ms, node_limit);
+    start_search(max_depth, time_ms, node_limit, multi_pv) {
+        wasm.engine_start_search(this.__wbg_ptr, max_depth, time_ms, node_limit, multi_pv);
     }
     stop_search() {
         wasm.engine_stop_search(this.__wbg_ptr);
