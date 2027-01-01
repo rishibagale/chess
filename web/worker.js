@@ -75,7 +75,7 @@ self.onmessage = async (event) => {
   try {
     switch (msg.type) {
       case "init": {
-        await init();
+        await init({ module_or_path: new URL("./pkg/tiny_nnue_chess_bg.wasm?v=2", import.meta.url) });
         engine = new Engine();
         if (msg.nnueBytes) {
           engine.load_nnue(new Uint8Array(msg.nnueBytes));
