@@ -1,0 +1,16 @@
+# Rust build artifacts
+engine/target/
+
+# Python artifacts
+__pycache__/
+*.pyc
+*.pt
+.venv/
+
+# Temporary / OS files
+.DS_Store
+Thumbs.db
+*.log
+
+# Alternate PSQT test build (keep web/pkg/ for zero-build hosting or remove if CI builds it)
+web/pkg-psqt/

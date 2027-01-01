@@ -1,0 +1,48 @@
+name: Train & Verify Tiny NNUE
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "smoke-test or dataset URL"
+        default: "smoke-test"
+        required: true
+      epochs:
+        description: "Training epochs"
+        default: "10"
+        required: true
+      dataset_url:
+        description: "Optional URL to a `FEN | cp | wdl` text file"
+        default: ""
+        required: false
+
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Python dependencies
+        run: pip install -r trainer/requirements.txt
+
+      - name: Train NNUE
+        run: |
+          if [ "${{ inputs.mode }}" = "smoke-test" ] || [ -z "${{ inputs.dataset_url }}" ]; then
+            python trainer/train_nnue.py --smoke-test --epochs "${{ inputs.epochs }}" --out nnue.pt
+          else
+            curl -L "${{ inputs.dataset_url }}" -o positions.txt
+            python trainer/train_nnue.py --data positions.txt --epochs "${{ inputs.epochs }}" --out nnue.pt
+          fi
+
+      - name: Export and verify TNUE v1 binary
+        run: python trainer/export_bin.py --checkpoint nnue.pt --out nnue.bin
+
+      - name: Upload nnue.bin artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tiny-nnue-weights
+          path: nnue.bin

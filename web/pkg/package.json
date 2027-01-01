@@ -1,0 +1,17 @@
+{
+  "name": "tiny-nnue-chess",
+  "type": "module",
+  "description": "Browser-native chess engine with quantized 768->128x2->1 SCReLU NNUE",
+  "version": "0.1.0",
+  "license": "MIT",
+  "files": [
+    "tiny_nnue_chess_bg.wasm",
+    "tiny_nnue_chess.js",
+    "tiny_nnue_chess.d.ts"
+  ],
+  "main": "tiny_nnue_chess.js",
+  "types": "tiny_nnue_chess.d.ts",
+  "sideEffects": [
+    "./snippets/*"
+  ]
+}

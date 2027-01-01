@@ -1,0 +1,30 @@
+/* tslint:disable */
+/* eslint-disable */
+export const memory: WebAssembly.Memory;
+export const __wbg_engine_free: (a: number, b: number) => void;
+export const engine_clear_nnue: (a: number) => void;
+export const engine_eval_mode: (a: number) => [number, number];
+export const engine_game_status: (a: number) => [number, number];
+export const engine_get_eval: (a: number) => number;
+export const engine_get_fen: (a: number) => [number, number];
+export const engine_in_check: (a: number) => number;
+export const engine_legal_moves: (a: number) => [number, number];
+export const engine_load_nnue: (a: number, b: number, c: number) => [number, number];
+export const engine_make_move_uci: (a: number, b: number, c: number) => [number, number, number];
+export const engine_new: () => number;
+export const engine_search_step: (a: number, b: number) => any;
+export const engine_set_fen: (a: number, b: number, c: number) => [number, number];
+export const engine_set_hash_mb: (a: number, b: number) => void;
+export const engine_side_to_move: (a: number) => [number, number];
+export const engine_start_search: (a: number, b: number, c: number, d: number) => void;
+export const engine_stop_search: (a: number) => void;
+export const engine_undo_move: (a: number) => number;
+export const __wbindgen_exn_store: (a: number) => void;
+export const __externref_table_alloc: () => number;
+export const __wbindgen_externrefs: WebAssembly.Table;
+export const __wbindgen_free: (a: number, b: number, c: number) => void;
+export const __externref_drop_slice: (a: number, b: number) => void;
+export const __wbindgen_malloc: (a: number, b: number) => number;
+export const __externref_table_dealloc: (a: number) => void;
+export const __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
+export const __wbindgen_start: () => void;
