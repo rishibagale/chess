@@ -669,7 +669,7 @@ impl SearchSession {
                     continue;
                 }
 
-                self.building_lines.sort_by(|a, b| b.score_cp.cmp(&a.score_cp));
+                self.building_lines.sort_by_key(|a| core::cmp::Reverse(a.score_cp));
                 self.completed_lines = core::mem::take(&mut self.building_lines);
                 self.completed_depth = self.current_depth;
 
@@ -913,26 +913,6 @@ impl SearchSession {
                     let ply = self.stack[top].ply;
                     let frame = &mut self.stack[top];
                     generate_pseudo_legal::<false>(pos, &mut frame.moves);
-                    // Extend forced single-reply check evasions so deep mating nets stay visible.
-                    if in_check
-                        && ply > 0
-                        && ply < (self.limits.max_depth as usize) * 2 + 6
-                        && frame.moves.len() <= 6
-                    {
-                        let mut legal_replies = 0usize;
-                        for &cand in frame.moves.as_slice() {
-                            if pos.make_move(cand, None) {
-                                legal_replies += 1;
-                                pos.unmake_move(None);
-                                if legal_replies > 1 {
-                                    break;
-                                }
-                            }
-                        }
-                        if legal_replies == 1 {
-                            frame.depth += 1;
-                        }
-                    }
                     searcher.score_moves(
                         pos,
                         &frame.moves,
@@ -1170,7 +1150,7 @@ impl SearchSession {
         } else {
             self.building_lines.clone()
         };
-        lines.sort_by(|a, b| b.score_cp.cmp(&a.score_cp));
+        lines.sort_by_key(|a| core::cmp::Reverse(a.score_cp));
         SearchInfo {
             depth: self.completed_depth,
             seldepth: self.seldepth,
