@@ -334,6 +334,110 @@ pub fn find_legal_move_uci(pos: &mut Position, uci: &str) -> Option<Move> {
     legal.as_slice().iter().copied().find(|m| m.to_uci() == uci)
 }
 
+pub fn format_move_san(pos: &mut Position, mv: Move) -> alloc::string::String {
+    use crate::bitboard::{file_of, rank_of};
+    use alloc::string::String;
+
+    let flag = mv.flag();
+    let mut s = String::with_capacity(8);
+    if flag == MoveFlag::KingCastle {
+        s.push_str("O-O");
+    } else if flag == MoveFlag::QueenCastle {
+        s.push_str("O-O-O");
+    } else {
+        let from = mv.from_sq();
+        let to = mv.to_sq();
+        let piece = match pos.board[from] {
+            Some(p) => p,
+            None => return mv.to_uci(),
+        };
+        let is_cap = mv.is_capture();
+
+        if piece.kind == PieceType::Pawn {
+            if is_cap {
+                s.push((b'a' + file_of(from) as u8) as char);
+                s.push('x');
+            }
+        } else {
+            s.push(match piece.kind {
+                PieceType::Knight => 'N',
+                PieceType::Bishop => 'B',
+                PieceType::Rook => 'R',
+                PieceType::Queen => 'Q',
+                PieceType::King => 'K',
+                PieceType::Pawn => unreachable!(),
+            });
+            let mut legal = MoveList::new();
+            generate_legal(pos, &mut legal);
+            let mut same_piece = false;
+            let mut same_file = false;
+            let mut same_rank = false;
+            for &other in legal.as_slice() {
+                if other == mv || other.to_sq() != to {
+                    continue;
+                }
+                if pos.board[other.from_sq()].map(|p| p.kind) == Some(piece.kind) {
+                    same_piece = true;
+                    if file_of(other.from_sq()) == file_of(from) {
+                        same_file = true;
+                    }
+                    if rank_of(other.from_sq()) == rank_of(from) {
+                        same_rank = true;
+                    }
+                }
+            }
+            if same_piece {
+                if !same_file {
+                    s.push((b'a' + file_of(from) as u8) as char);
+                } else if !same_rank {
+                    s.push((b'1' + rank_of(from) as u8) as char);
+                } else {
+                    s.push((b'a' + file_of(from) as u8) as char);
+                    s.push((b'1' + rank_of(from) as u8) as char);
+                }
+            }
+            if is_cap {
+                s.push('x');
+            }
+        }
+
+        s.push((b'a' + file_of(to) as u8) as char);
+        s.push((b'1' + rank_of(to) as u8) as char);
+
+        if let Some(promo) = mv.promotion_piece() {
+            s.push('=');
+            s.push(promo.promo_char().to_ascii_uppercase());
+        }
+    }
+
+    if pos.make_move(mv, None) {
+        if pos.in_check(pos.side) {
+            let mut replies = MoveList::new();
+            generate_legal(pos, &mut replies);
+            s.push(if replies.is_empty() { '#' } else { '+' });
+        }
+        pos.unmake_move(None);
+    }
+
+    s
+}
+
+pub fn format_pv_san(pos: &Position, pv: &[Move]) -> alloc::vec::Vec<alloc::string::String> {
+    let mut temp = pos.clone();
+    let mut out = alloc::vec::Vec::with_capacity(pv.len());
+    for &mv in pv {
+        if mv.is_none() {
+            break;
+        }
+        let san = format_move_san(&mut temp, mv);
+        if !temp.make_move(mv, None) {
+            break;
+        }
+        out.push(san);
+    }
+    out
+}
+
 pub fn game_status(pos: &mut Position) -> GameStatus {
     let mut legal = MoveList::new();
     generate_legal(pos, &mut legal);

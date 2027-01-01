@@ -270,6 +270,9 @@ export class Board3D {
     this.piecesRoot = new THREE.Group();
     this.scene.add(this.piecesRoot);
 
+    this.arrowsRoot = new THREE.Group();
+    this.scene.add(this.arrowsRoot);
+
     this.#bindEvents();
     this.renderer.setAnimationLoop(() => this.#animate());
   }
@@ -680,7 +683,67 @@ export class Board3D {
     this.renderer.render(this.scene, this.camera);
   }
 
+  setArrows(arrows) {
+    // Dispose previous arrow geometries/materials to avoid GPU leaks across depth updates.
+    while (this.arrowsRoot.children.length > 0) {
+      const child = this.arrowsRoot.children.pop();
+      child.traverse((node) => {
+        if (node.geometry) node.geometry.dispose();
+        if (node.material) node.material.dispose();
+      });
+    }
+    if (!arrows || arrows.length === 0) return;
+
+    const headLen = 0.28;
+    const headHalfW = 0.16;
+
+    // Draw lower ranks first so #1 / hovered arrow sits cleanly on top.
+    const sorted = arrows.slice().sort((a, b) => (b.highlight ? -1 : a.highlight ? 1 : b.rank - a.rank));
+    for (const item of sorted) {
+      if (!item || typeof item.from !== "number" || typeof item.to !== "number") continue;
+      const src = sqToWorld(item.from);
+      const dst = sqToWorld(item.to);
+      const dx = dst.x - src.x;
+      const dz = dst.z - src.z;
+      const len = Math.hypot(dx, dz);
+      if (len < 0.1) continue;
+
+      const shaftLen = Math.max(0.1, len - headLen);
+      const shaftW = item.highlight ? 0.14 : item.rank === 0 ? 0.115 : 0.085;
+      const opacity = item.highlight ? 0.94 : item.rank === 0 ? 0.84 : Math.max(0.32, 0.64 - item.rank * 0.08);
+      const y = 0.032 + (item.highlight ? 0.015 : (5 - Math.min(item.rank, 5)) * 0.002);
+
+      const mat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(item.color),
+        transparent: true,
+        opacity,
+        depthWrite: false,
+      });
+
+      const group = new THREE.Group();
+      group.position.set(src.x, y, src.z);
+      group.rotation.y = -Math.atan2(dz, dx);
+
+      const shaft = new THREE.Mesh(new THREE.PlaneGeometry(shaftLen, shaftW), mat);
+      shaft.rotation.x = -Math.PI / 2;
+      shaft.position.set(shaftLen * 0.5, 0, 0);
+      group.add(shaft);
+
+      const shape = new THREE.Shape();
+      shape.moveTo(shaftLen, -headHalfW * (item.highlight ? 1.15 : 1));
+      shape.lineTo(len, 0);
+      shape.lineTo(shaftLen, headHalfW * (item.highlight ? 1.15 : 1));
+      shape.closePath();
+      const head = new THREE.Mesh(new THREE.ShapeGeometry(shape), mat);
+      head.rotation.x = Math.PI / 2;
+      group.add(head);
+
+      this.arrowsRoot.add(group);
+    }
+  }
+
   dispose() {
+    this.setArrows([]);
     this.disposed = true;
     this.renderer.setAnimationLoop(null);
     window.removeEventListener("resize", this._onResize);

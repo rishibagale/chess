@@ -60,6 +60,7 @@ function runSearchChunk(token, autoEmitBest) {
         timeMs: info.timeMs,
         hashfull: info.hashfull,
         pv: info.pv,
+        lines: info.lines || [],
         evalMode: info.evalMode,
       });
     }
@@ -148,10 +149,11 @@ self.onmessage = async (event) => {
 
       case "go": {
         cancelLoop();
-        const maxDepth = Number(msg.depth || 10);
+        const maxDepth = Number(msg.depth || 12);
         const timeMs = Number(msg.timeMs || 0);
         const nodeLimit = Number(msg.nodes || 0);
-        engine.start_search(maxDepth, timeMs, nodeLimit);
+        const multiPv = Number(msg.multiPv || 1);
+        engine.start_search(maxDepth, timeMs, nodeLimit, multiPv);
         searching = true;
         const token = searchToken;
         runSearchChunk(token, true);

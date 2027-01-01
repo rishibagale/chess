@@ -166,7 +166,7 @@ impl Engine {
         &self.pos
     }
 
-    pub fn start_search(&mut self, max_depth: u8, time_ms: u32, node_limit: f64) {
+    pub fn start_search(&mut self, max_depth: u8, time_ms: u32, node_limit: f64, multi_pv: u8) {
         self.stop_search();
         self.search_start_ms = js_sys::Date::now();
         let limits = SearchLimits {
@@ -177,6 +177,7 @@ impl Engine {
             } else {
                 0
             },
+            multi_pv: multi_pv.clamp(1, 5),
         };
         let session = SearchSession::new(&mut self.searcher, &mut self.pos, limits);
         self.session = Some(session);
@@ -219,6 +220,54 @@ impl Engine {
             pv_arr.push(&JsValue::from_str(&mv.to_uci()));
         }
 
+        // Convert Multi-PV lines from a cloned root position (safe even mid-search).
+        let lines_arr = js_sys::Array::new();
+        if !info.lines.is_empty() {
+            for line in &info.lines {
+                let lo = js_sys::Object::new();
+                let uci_arr = js_sys::Array::new();
+                for mv in &line.pv {
+                    uci_arr.push(&JsValue::from_str(&mv.to_uci()));
+                }
+                let san_arr = js_sys::Array::new();
+                for san in &line.pv_san {
+                    san_arr.push(&JsValue::from_str(san));
+                }
+                let _ = js_sys::Reflect::set(
+                    &lo,
+                    &"scoreCp".into(),
+                    &JsValue::from_f64((line.score_cp * sign) as f64),
+                );
+                let _ = js_sys::Reflect::set(
+                    &lo,
+                    &"stmScoreCp".into(),
+                    &JsValue::from_f64(line.score_cp as f64),
+                );
+                match line.score_mate {
+                    Some(m) => {
+                        let _ = js_sys::Reflect::set(
+                            &lo,
+                            &"scoreMate".into(),
+                            &JsValue::from_f64((m * sign) as f64),
+                        );
+                        let _ = js_sys::Reflect::set(
+                            &lo,
+                            &"stmScoreMate".into(),
+                            &JsValue::from_f64(m as f64),
+                        );
+                    }
+                    None => {
+                        let _ = js_sys::Reflect::set(&lo, &"scoreMate".into(), &JsValue::NULL);
+                        let _ = js_sys::Reflect::set(&lo, &"stmScoreMate".into(), &JsValue::NULL);
+                    }
+                }
+                let _ = js_sys::Reflect::set(&lo, &"pv".into(), &uci_arr);
+                let _ = js_sys::Reflect::set(&lo, &"pvSan".into(), &san_arr);
+                lines_arr.push(&lo);
+            }
+        }
+
+        let _ = js_sys::Reflect::set(&obj, &"lines".into(), &lines_arr);
         let _ = js_sys::Reflect::set(&obj, &"done".into(), &JsValue::from_bool(done));
         let _ = js_sys::Reflect::set(
             &obj,

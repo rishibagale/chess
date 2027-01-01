@@ -1,0 +1,57 @@
+name: Test & Build WASM SIMD128
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "engine/**"
+      - ".github/workflows/build-wasm.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+          components: clippy
+
+      - name: Install wasm-pack
+        run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+
+      - name: Run Rust tests
+        working-directory: engine
+        run: cargo test --release --features embedded-nnue
+
+      - name: Run Clippy
+        working-directory: engine
+        run: cargo clippy --all-targets --features embedded-nnue -- -D warnings
+
+      - name: Build WASM SIMD128 (embedded NNUE)
+        working-directory: engine
+        run: wasm-pack build --target web --release --out-dir ../web/pkg -- --features embedded-nnue
+
+      - name: Remove wasm-pack generated .gitignore
+        run: rm -f web/pkg/.gitignore
+
+      - name: Report WASM size
+        run: |
+          RAW=$(wc -c < web/pkg/tiny_nnue_chess_bg.wasm)
+          GZ=$(gzip -9 -c web/pkg/tiny_nnue_chess_bg.wasm | wc -c)
+          echo "WASM raw=${RAW} B, gzip=${GZ} B"
+
+      - name: Commit updated web/pkg if changed
+        run: |
+          if [ -n "$(git status --porcelain web/pkg)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add web/pkg
+            git commit -m "chore(wasm): rebuild SIMD128 pkg [skip ci]"
+            git push
+          fi

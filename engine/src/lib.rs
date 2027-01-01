@@ -15,4 +15,4 @@ pub mod wasm;
 pub use eval::EvalMode;
 pub use nnue::{NnueError, NnueNetwork};
 pub use position::{Color, GameStatus, Move, MoveFlag, Piece, PieceType, Position, START_FEN};
-pub use search::{SearchInfo, SearchLimits, SearchResult, SearchSession, Searcher};
+pub use search::{PvLine, SearchInfo, SearchLimits, SearchResult, SearchSession, Searcher};

@@ -152,11 +152,23 @@ fn score_from_tt(score: i32, ply: usize) -> i32 {
     }
 }
 
+#[inline(always)]
+fn mate_from_score(score: i32) -> Option<i32> {
+    if score > MATE_BOUND {
+        Some((MATE_SCORE - score + 1) / 2)
+    } else if score < -MATE_BOUND {
+        Some(-((MATE_SCORE + score + 1) / 2))
+    } else {
+        None
+    }
+}
+
 #[derive(Copy, Clone, Debug)]
 pub struct SearchLimits {
     pub max_depth: u8,
     pub time_ms: u32,
     pub node_limit: u64,
+    pub multi_pv: u8,
 }
 
 impl Default for SearchLimits {
@@ -165,8 +177,17 @@ impl Default for SearchLimits {
             max_depth: 12,
             time_ms: 0,
             node_limit: 0,
+            multi_pv: 1,
         }
     }
+}
+
+#[derive(Clone, Debug)]
+pub struct PvLine {
+    pub score_cp: i32,
+    pub score_mate: Option<i32>,
+    pub pv: Vec<Move>,
+    pub pv_san: Vec<alloc::string::String>,
 }
 
 #[derive(Clone, Debug)]
@@ -179,6 +200,7 @@ pub struct SearchInfo {
     pub time_ms: u64,
     pub hashfull: u32,
     pub pv: Vec<Move>,
+    pub lines: Vec<PvLine>,
 }
 
 #[derive(Clone, Debug)]
@@ -387,7 +409,7 @@ impl Searcher {
     }
 }
 
-/// Resumable iterative-deepening search state.
+/// Resumable iterative-deepening search state supporting Multi-PV.
 pub struct SearchSession {
     pub limits: SearchLimits,
     pub done: bool,
@@ -408,6 +430,11 @@ pub struct SearchSession {
     in_aspiration: bool,
     base_history_len: usize,
     root_best_move_fallback: Move,
+    target_pvs: usize,
+    pv_index: usize,
+    excluded_root: Vec<Move>,
+    building_lines: Vec<PvLine>,
+    completed_lines: Vec<PvLine>,
 }
 
 impl SearchSession {
@@ -419,12 +446,14 @@ impl SearchSession {
         let mut legal = MoveList::new();
         crate::movegen::generate_legal(pos, &mut legal);
         let fallback = legal.as_slice().first().copied().unwrap_or(Move::NONE);
+        let target_pvs = (limits.multi_pv.clamp(1, 5) as usize).min(legal.len().max(1));
 
         let mut session = Self {
             limits: SearchLimits {
                 max_depth: limits.max_depth.clamp(1, MAX_PLY as u8 - 4),
                 time_ms: limits.time_ms,
                 node_limit: limits.node_limit,
+                multi_pv: target_pvs as u8,
             },
             done: legal.is_empty(),
             stopped: false,
@@ -448,6 +477,11 @@ impl SearchSession {
             in_aspiration: false,
             base_history_len: pos.history.len(),
             root_best_move_fallback: fallback,
+            target_pvs,
+            pv_index: 0,
+            excluded_root: Vec::with_capacity(5),
+            building_lines: Vec::with_capacity(5),
+            completed_lines: Vec::with_capacity(5),
         };
 
         if !session.done {
@@ -489,8 +523,15 @@ impl SearchSession {
             self.done = true;
             return;
         }
+        self.pv_index = 0;
+        self.excluded_root.clear();
+        self.building_lines.clear();
+        self.start_root_line(searcher);
+    }
+
+    fn start_root_line(&mut self, searcher: &mut Searcher) {
         searcher.pv_len[0] = 0;
-        if self.current_depth >= 4 && self.best_score.abs() < MATE_BOUND {
+        if self.pv_index == 0 && self.current_depth >= 4 && self.best_score.abs() < MATE_BOUND {
             self.asp_delta = 35;
             self.asp_alpha = (self.best_score - self.asp_delta).max(-INFINITY);
             self.asp_beta = (self.best_score + self.asp_delta).min(INFINITY);
@@ -565,7 +606,10 @@ impl SearchSession {
 
             if self.stack.is_empty() {
                 let score = self.pending_score.take().unwrap_or(0);
-                if self.in_aspiration && (score <= self.asp_alpha || score >= self.asp_beta) {
+                if self.pv_index == 0
+                    && self.in_aspiration
+                    && (score <= self.asp_alpha || score >= self.asp_beta)
+                {
                     self.asp_delta = (self.asp_delta * 2).min(INFINITY);
                     if self.asp_delta >= 1200 {
                         self.asp_alpha = -INFINITY;
@@ -592,20 +636,59 @@ impl SearchSession {
                     continue;
                 }
 
-                self.completed_depth = self.current_depth;
-                self.best_score = score;
                 let pv_count = searcher.pv_len[0];
-                if pv_count > 0 && !searcher.pv_table[0][0].is_none() {
-                    self.best_move = searcher.pv_table[0][0];
-                    self.best_pv = searcher.pv_table[0][..pv_count].to_vec();
-                } else if self.best_move.is_none() {
-                    self.best_move = self.root_best_move_fallback;
+                let pv_vec = if pv_count > 0 && !searcher.pv_table[0][0].is_none() {
+                    searcher.pv_table[0][..pv_count].to_vec()
+                } else if self.pv_index == 0 && !self.root_best_move_fallback.is_none() {
+                    vec![self.root_best_move_fallback]
+                } else {
+                    Vec::new()
+                };
+
+                if let Some(&root_mv) = pv_vec.first() {
+                    let pv_san = crate::movegen::format_pv_san(pos, &pv_vec);
+                    self.building_lines.push(PvLine {
+                        score_cp: score,
+                        score_mate: mate_from_score(score),
+                        pv: pv_vec,
+                        pv_san,
+                    });
+                    if !self.excluded_root.contains(&root_mv) {
+                        self.excluded_root.push(root_mv);
+                    }
+                    if self.pv_index == 0 {
+                        self.best_move = root_mv;
+                        self.best_score = score;
+                        self.best_pv = self.building_lines[0].pv.clone();
+                    }
                 }
 
-                if self.best_score.abs() > MATE_BOUND
-                    && self.completed_depth >= 2
-                    && (MATE_SCORE - self.best_score.abs()) <= self.completed_depth as i32
-                {
+                self.pv_index += 1;
+                if self.pv_index < self.target_pvs {
+                    self.start_root_line(searcher);
+                    continue;
+                }
+
+                self.building_lines.sort_by(|a, b| b.score_cp.cmp(&a.score_cp));
+                self.completed_lines = core::mem::take(&mut self.building_lines);
+                self.completed_depth = self.current_depth;
+
+                if let Some(top_line) = self.completed_lines.first() {
+                    self.best_score = top_line.score_cp;
+                    self.best_pv = top_line.pv.clone();
+                    if let Some(&mv) = top_line.pv.first() {
+                        self.best_move = mv;
+                    }
+                }
+
+                // Exit early only when every requested PV line is a proven mate within depth.
+                let all_proven_mates = !self.completed_lines.is_empty()
+                    && self.completed_lines.len() >= self.target_pvs
+                    && self.completed_lines.iter().all(|l| {
+                        l.score_cp.abs() > MATE_BOUND
+                            && (MATE_SCORE - l.score_cp.abs()) <= self.completed_depth as i32
+                    });
+                if all_proven_mates && self.completed_depth >= 2 {
                     self.done = true;
                     return true;
                 }
@@ -745,14 +828,18 @@ impl SearchSession {
                     // Reverse futility pruning
                     if let Some(ev) = static_eval {
                         let b = self.stack[top].beta;
-                        if depth <= 3 && ev - 85 * depth >= b && b.abs() < MATE_BOUND {
+                        if depth <= 3
+                            && ev - 85 * depth >= b
+                            && b.abs() < MATE_BOUND
+                            && ev.abs() < MATE_BOUND
+                        {
                             self.stack.pop();
                             self.pending_score = Some(ev);
                             continue;
                         }
                     }
 
-                    // Null move pruning
+                    // Null move pruning (never near mate window)
                     if self.stack[top].allow_null
                         && !is_pv
                         && !in_check
@@ -761,7 +848,7 @@ impl SearchSession {
                     {
                         if let Some(ev) = static_eval {
                             let b = self.stack[top].beta;
-                            if ev >= b {
+                            if ev >= b && b.abs() < MATE_BOUND && ev.abs() < MATE_BOUND {
                                 let r = 2 + depth / 6;
                                 pos.make_null_move();
                                 self.stack[top].phase = FramePhase::AfterNull;
@@ -781,6 +868,26 @@ impl SearchSession {
 
                     let frame = &mut self.stack[top];
                     generate_pseudo_legal::<false>(pos, &mut frame.moves);
+                    // Extend forced single-reply check evasions so deep mating nets stay visible.
+                    if in_check
+                        && ply > 0
+                        && ply < (self.limits.max_depth as usize) * 2 + 6
+                        && frame.moves.len() <= 6
+                    {
+                        let mut legal_replies = 0usize;
+                        for &cand in frame.moves.as_slice() {
+                            if pos.make_move(cand, None) {
+                                legal_replies += 1;
+                                pos.unmake_move(None);
+                                if legal_replies > 1 {
+                                    break;
+                                }
+                            }
+                        }
+                        if legal_replies == 1 {
+                            frame.depth += 1;
+                        }
+                    }
                     searcher.score_moves(
                         pos,
                         &frame.moves,
@@ -806,6 +913,26 @@ impl SearchSession {
                     let ply = self.stack[top].ply;
                     let frame = &mut self.stack[top];
                     generate_pseudo_legal::<false>(pos, &mut frame.moves);
+                    // Extend forced single-reply check evasions so deep mating nets stay visible.
+                    if in_check
+                        && ply > 0
+                        && ply < (self.limits.max_depth as usize) * 2 + 6
+                        && frame.moves.len() <= 6
+                    {
+                        let mut legal_replies = 0usize;
+                        for &cand in frame.moves.as_slice() {
+                            if pos.make_move(cand, None) {
+                                legal_replies += 1;
+                                pos.unmake_move(None);
+                                if legal_replies > 1 {
+                                    break;
+                                }
+                            }
+                        }
+                        if legal_replies == 1 {
+                            frame.depth += 1;
+                        }
+                    }
                     searcher.score_moves(
                         pos,
                         &frame.moves,
@@ -829,6 +956,9 @@ impl SearchSession {
 
                     let mut pushed_child = false;
                     while let Some(mv) = Self::pick_next_move(&mut self.stack[top]) {
+                        if ply == 0 && self.excluded_root.contains(&mv) {
+                            continue;
+                        }
                         // Simple delta pruning in quiescence search
                         if is_qsearch && !mv.is_promotion() {
                             let victim_val = pos.board[mv.to_sq()]
@@ -931,13 +1061,15 @@ impl SearchSession {
                             } else {
                                 TtFlag::Exact
                             };
-                            searcher.tt.store(
-                                pos.hash,
-                                best_move,
-                                score_to_tt(best_score, ply),
-                                depth,
-                                flag,
-                            );
+                            if ply > 0 || self.pv_index == 0 {
+                                searcher.tt.store(
+                                    pos.hash,
+                                    best_move,
+                                    score_to_tt(best_score, ply),
+                                    depth,
+                                    flag,
+                                );
+                            }
                             best_score
                         };
                         self.stack.pop();
@@ -1008,13 +1140,15 @@ impl SearchSession {
                                             depth,
                                         );
                                     }
-                                    searcher.tt.store(
-                                        pos.hash,
-                                        mv,
-                                        score_to_tt(score, ply),
-                                        depth,
-                                        TtFlag::Lower,
-                                    );
+                                    if ply > 0 || self.pv_index == 0 {
+                                        searcher.tt.store(
+                                            pos.hash,
+                                            mv,
+                                            score_to_tt(score, ply),
+                                            depth,
+                                            TtFlag::Lower,
+                                        );
+                                    }
                                 }
                                 self.stack.pop();
                                 self.pending_score = Some(score);
@@ -1031,22 +1165,22 @@ impl SearchSession {
     }
 
     pub fn info(&self, searcher: &Searcher) -> SearchInfo {
-        let score_mate = if self.best_score > MATE_BOUND {
-            Some((MATE_SCORE - self.best_score + 1) / 2)
-        } else if self.best_score < -MATE_BOUND {
-            Some(-((MATE_SCORE + self.best_score + 1) / 2))
+        let mut lines = if !self.completed_lines.is_empty() {
+            self.completed_lines.clone()
         } else {
-            None
+            self.building_lines.clone()
         };
+        lines.sort_by(|a, b| b.score_cp.cmp(&a.score_cp));
         SearchInfo {
             depth: self.completed_depth,
             seldepth: self.seldepth,
             score_cp: self.best_score,
-            score_mate,
+            score_mate: mate_from_score(self.best_score),
             nodes: self.nodes,
             time_ms: self.elapsed_ms,
             hashfull: searcher.tt.hashfull_permille(),
             pv: self.best_pv.clone(),
+            lines,
         }
     }
 
@@ -1075,6 +1209,7 @@ mod tests {
                 max_depth: 4,
                 time_ms: 0,
                 node_limit: 0,
+                multi_pv: 1,
             },
         );
         assert_eq!(res.best_move.to_uci(), "e1e8");
@@ -1083,11 +1218,52 @@ mod tests {
 
     #[test]
     fn finds_mate_in_two() {
-        // 1. Qxf7+ Kh8 2. Qf8# (or Qxf8#)
-        let mut pos = Position::from_fen(
-            "r1bqk2r/pppp1ppp/2n2n2/2b1p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4",
-        )
-        .unwrap();
+        // 1. Qe8+ Rxe8 2. Rxe8#
+        let mut pos =
+            Position::from_fen("3r2k1/5ppp/8/8/8/8/4QPPP/4R1K1 w - - 0 1").unwrap();
+        let mut searcher = Searcher::new(2);
+        let res = searcher.search_blocking(
+            &mut pos,
+            None,
+            None,
+            SearchLimits {
+                max_depth: 5,
+                time_ms: 0,
+                node_limit: 0,
+                multi_pv: 1,
+            },
+        );
+        assert_eq!(res.best_move.to_uci(), "e2e8");
+        assert_eq!(res.info.lines[0].score_mate, Some(2));
+        assert_eq!(res.info.lines[0].pv_san[0], "Qe8+");
+    }
+
+    #[test]
+    fn finds_mate_in_three() {
+        // 1. Rxd8+ Rxd8 2. Qe8+ Rxe8 3. Rxe8#
+        let mut pos =
+            Position::from_fen("1r1r2k1/5ppp/8/8/8/8/4QPPP/3RR1K1 w - - 0 1").unwrap();
+        let mut searcher = Searcher::new(4);
+        let res = searcher.search_blocking(
+            &mut pos,
+            None,
+            None,
+            SearchLimits {
+                max_depth: 6,
+                time_ms: 0,
+                node_limit: 0,
+                multi_pv: 1,
+            },
+        );
+        assert_eq!(res.best_move.to_uci(), "d1d8");
+        assert_eq!(res.info.lines[0].score_mate, Some(3));
+        assert_eq!(res.info.lines[0].pv_san[0], "Rxd8+");
+    }
+
+    #[test]
+    fn multipv_returns_five_distinct_ranked_lines() {
+        let fen = "r1bqk2r/pppp1ppp/2n2n2/2b1p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4";
+        let mut pos = Position::from_fen(fen).unwrap();
         let mut searcher = Searcher::new(2);
         let res = searcher.search_blocking(
             &mut pos,
@@ -1097,10 +1273,18 @@ mod tests {
                 max_depth: 4,
                 time_ms: 0,
                 node_limit: 0,
+                multi_pv: 5,
             },
         );
-        assert_eq!(res.best_move.to_uci(), "h5f7");
-        assert!(res.info.score_cp > MATE_BOUND);
+        assert_eq!(res.info.lines.len(), 5);
+        assert_eq!(res.info.lines[0].pv[0].to_uci(), "h5f7");
+        assert_eq!(res.info.lines[0].score_mate, Some(1));
+        for i in 1..res.info.lines.len() {
+            assert!(res.info.lines[i - 1].score_cp >= res.info.lines[i].score_cp);
+            for j in 0..i {
+                assert_ne!(res.info.lines[i].pv[0], res.info.lines[j].pv[0]);
+            }
+        }
     }
 
     #[test]
@@ -1116,6 +1300,7 @@ mod tests {
                 max_depth: 5,
                 time_ms: 0,
                 node_limit: 0,
+                multi_pv: 1,
             },
         );
 
@@ -1128,6 +1313,7 @@ mod tests {
                 max_depth: 5,
                 time_ms: 0,
                 node_limit: 0,
+                multi_pv: 1,
             },
         );
         while !session.step(&mut s2, &mut pos2, None, None, 256, 0) {}
@@ -1144,6 +1330,7 @@ mod tests {
                 max_depth: 10,
                 time_ms: 0,
                 node_limit: 0,
+                multi_pv: 5,
             },
         );
         session_stop.step(&mut s2, &mut pos2, None, None, 128, 0);
