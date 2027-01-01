@@ -1250,7 +1250,7 @@
       btnMore.setAttribute("aria-expanded", String(open));
     });
 
-    const worker = new Worker("./worker.js", { type: "module" });
+    const worker = new Worker("./worker.js?v=2", { type: "module" });
 
     worker.onmessage = (event) => {
       const msg = event.data;

@@ -2,7 +2,7 @@
 // Runs search in bounded node chunks so `stop` and position changes stay responsive
 // without requiring SharedArrayBuffer or COOP/COEP headers.
 
-import init, { Engine } from "./pkg/tiny_nnue_chess.js";
+import init, { Engine } from "./pkg/tiny_nnue_chess.js?v=2";
 
 const CHUNK_NODES = 8192;
 
